@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>🏆 物联网竞赛演示 - 智能LED控制</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: 'Microsoft YaHei', sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 20px;
+        }
+        .container {
+            background: white;
+            border-radius: 20px;
+            padding: 30px;
+            box-shadow: 0 20px 40px rgba(0,0,0,0.1);
+            width: 100%;
+            max-width: 350px;
+            text-align: center;
+        }
+        h1 {
+            color: #2c3e50;
+            margin-bottom: 10px;
+            font-size: 22px;
+        }
+        .subtitle {
+            color: #7f8c8d;
+            margin-bottom: 25px;
+            font-size: 14px;
+        }
+        .demo-buttons {
+            display: grid;
+            gap: 15px;
+            margin: 25px 0;
+        }
+        .demo-btn {
+            padding: 18px;
+            border: none;
+            border-radius: 15px;
+            font-size: 18px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            background: linear-gradient(135deg, #3498db, #2980b9);
+            color: white;
+        }
+        .demo-btn:active {
+            transform: scale(0.95);
+        }
+        .btn-on { background: linear-gradient(135deg, #27ae60, #2ecc71); }
+        .btn-off { background: linear-gradient(135deg, #e74c3c, #c0392b); }
+        .status {
+            background: #ecf0f1;
+            padding: 15px;
+            border-radius: 10px;
+            margin: 20px 0;
+            font-size: 16px;
+        }
+        .status-on { color: #27ae60; font-weight: bold; }
+        .status-off { color: #e74c3c; font-weight: bold; }
+        .qrcode-container {
+            margin: 20px 0;
+            padding: 15px;
+            background: #f8f9fa;
+            border-radius: 10px;
+        }
+        .connection {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            margin: 15px 0;
+            padding: 10px;
+            border-radius: 10px;
+            font-size: 14px;
+        }
+        .connected { background: #d5f4e6; color: #27ae60; }
+        .disconnected { background: #fadbd8; color: #e74c3c; }
+        .dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            display: inline-block;
+        }
+        .dot-on { background: #27ae60; }
+        .dot-off { background: #e74c3c; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🏆 物联网智能控制系统</h1>
+        <div class="subtitle">远程LED控制演示</div>
+        
+        <div class="status">
+            设备状态: <span id="deviceStatus" class="status-off">离线</span>
+        </div>
+        
+        <div class="demo-buttons">
+            <button class="demo-btn btn-on" onclick="controlLED('ON')">
+                💡 点亮LED
+            </button>
+            <button class="demo-btn btn-off" onclick="controlLED('OFF')">
+                ⚫ 关闭LED
+            </button>
+        </div>
+        
+        <div id="connectionStatus" class="connection disconnected">
+            <span class="dot dot-off"></span>
+            <span>连接中...</span>
+        </div>
+        
+        <div class="qrcode-container">
+            <div style="margin-bottom: 10px; font-size: 14px; color: #666;">
+                手机扫描二维码控制
+            </div>
+            <canvas id="qrcode"></canvas>
+        </div>
+        
+        <div style="font-size: 12px; color: #95a5a6; margin-top: 15px;">
+            技术栈: ESP8266 + STC8H + MQTT + Web
+        </div>
+    </div>
+
+    <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.0/build/qrcode.min.js"></script>
+    
+    <script>
+        // MQTT配置 - 修改为你的设备主题
+        const CONFIG = {
+            broker: 'wss://broker.emqx.io:8084/mqtt',
+            controlTopic: '/IOT_LAB_TEACHER/device/LED_CONTROLLER_10422628/control',
+            statusTopic: '/IOT_LAB_TEACHER/device/LED_CONTROLLER_10422628/status'
+        };
+
+        let mqttClient = null;
+
+        // 生成二维码
+        function generateQRCode() {
+            const url = window.location.href;
+            QRCode.toCanvas(document.getElementById('qrcode'), url, {
+                width: 180,
+                margin: 1,
+                color: {
+                    dark: '#2c3e50',
+                    light: '#ffffff'
+                }
+            });
+        }
+
+        // 连接MQTT
+        function connectMQTT() {
+            mqttClient = mqtt.connect(CONFIG.broker, {
+                clientId: 'competition_' + Math.random().toString(16).substr(2, 8)
+            });
+
+            mqttClient.on('connect', () => {
+                updateConnectionStatus(true);
+                mqttClient.subscribe(CONFIG.statusTopic);
+            });
+
+            mqttClient.on('message', (topic, message) => {
+                const msg = message.toString();
+                if (msg.includes('ON')) {
+                    updateDeviceStatus(true);
+                } else if (msg.includes('OFF')) {
+                    updateDeviceStatus(false);
+                }
+            });
+
+            mqttClient.on('error', () => updateConnectionStatus(false));
+        }
+
+        // 控制LED
+        function controlLED(command) {
+            if (mqttClient && mqttClient.connected) {
+                mqttClient.publish(CONFIG.controlTopic, `LED:${command}`);
+            } else {
+                alert('请等待连接建立...');
+            }
+        }
+
+        // 更新连接状态
+        function updateConnectionStatus(connected) {
+            const element = document.getElementById('connectionStatus');
+            if (connected) {
+                element.className = 'connection connected';
+                element.innerHTML = '<span class="dot dot-on"></span><span>已连接</span>';
+            } else {
+                element.className = 'connection disconnected';
+                element.innerHTML = '<span class="dot dot-off"></span><span>未连接</span>';
+            }
+        }
+
+        // 更新设备状态
+        function updateDeviceStatus(isOn) {
+            const element = document.getElementById('deviceStatus');
+            if (isOn) {
+                element.textContent = '开灯';
+                element.className = 'status-on';
+            } else {
+                element.textContent = '关灯';
+                element.className = 'status-off';
+            }
+        }
+
+        // 初始化
+        window.addEventListener('load', () => {
+            generateQRCode();
+            connectMQTT();
+        });
+    </script>
+</body>
+</html>
